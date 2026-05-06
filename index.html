@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mermaid 圖表編輯器</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; font-family: -apple-system, "Segoe UI", "Microsoft JhengHei", sans-serif; }
+  body { display: flex; flex-direction: column; background: #1e1e2e; color: #cdd6f4; }
+
+  header {
+    padding: 12px 20px;
+    background: #181825;
+    border-bottom: 1px solid #313244;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  header h1 { font-size: 18px; color: #89b4fa; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
+  .toolbar button, .toolbar select {
+    background: #313244;
+    color: #cdd6f4;
+    border: 1px solid #45475a;
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    transition: background 0.15s;
+  }
+  .toolbar button:hover, .toolbar select:hover { background: #45475a; }
+  .toolbar button.primary { background: #89b4fa; color: #1e1e2e; border-color: #89b4fa; }
+  .toolbar button.primary:hover { background: #74c7ec; }
+
+  main {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+  }
+  .pane {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .pane-header {
+    padding: 8px 16px;
+    background: #181825;
+    border-bottom: 1px solid #313244;
+    font-size: 13px;
+    font-weight: 600;
+    color: #a6adc8;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .divider {
+    width: 4px;
+    background: #313244;
+    cursor: col-resize;
+    transition: background 0.15s;
+  }
+  .divider:hover { background: #89b4fa; }
+
+  #editor {
+    flex: 1;
+    background: #1e1e2e;
+    color: #cdd6f4;
+    border: none;
+    outline: none;
+    padding: 16px;
+    font-family: "Cascadia Code", "Fira Code", Consolas, monospace;
+    font-size: 14px;
+    line-height: 1.6;
+    resize: none;
+    tab-size: 2;
+  }
+
+  #preview-wrapper {
+    flex: 1;
+    overflow: auto;
+    background: #ffffff;
+    padding: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #preview { width: 100%; text-align: center; }
+  #preview svg { max-width: 100%; height: auto; }
+
+  .error {
+    background: #f38ba8;
+    color: #1e1e2e;
+    padding: 12px 16px;
+    margin: 10px;
+    border-radius: 6px;
+    font-family: monospace;
+    font-size: 13px;
+    white-space: pre-wrap;
+  }
+
+  .status {
+    padding: 4px 16px;
+    background: #181825;
+    border-top: 1px solid #313244;
+    font-size: 12px;
+    color: #6c7086;
+    text-align: right;
+  }
+  .status.ok { color: #a6e3a1; }
+  .status.err { color: #f38ba8; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>📊 Mermaid 圖表編輯器</h1>
+    <div class="toolbar">
+      <select id="exampleSelect" title="範例">
+        <option value="">— 選擇範例 —</option>
+        <option value="flowchart">流程圖 Flowchart</option>
+        <option value="sequence">時序圖 Sequence</option>
+        <option value="class">類別圖 Class</option>
+        <option value="state">狀態圖 State</option>
+        <option value="gantt">甘特圖 Gantt</option>
+        <option value="pie">圓餅圖 Pie</option>
+        <option value="er">實體關係 ER</option>
+        <option value="git">Git 圖</option>
+      </select>
+      <button id="btnCopy" title="複製語法">📋 複製</button>
+      <button id="btnSvg" class="primary" title="下載 SVG">⬇ SVG</button>
+      <button id="btnPng" class="primary" title="下載 PNG">⬇ PNG</button>
+      <button id="btnClear" title="清空">🗑 清空</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="pane" id="leftPane" style="flex:1">
+      <div class="pane-header">
+        <span>Mermaid 語法</span>
+        <span id="charCount">0 字元</span>
+      </div>
+      <textarea id="editor" spellcheck="false" placeholder="在此輸入 Mermaid 語法..."></textarea>
+    </div>
+    <div class="divider" id="divider"></div>
+    <div class="pane" id="rightPane" style="flex:1">
+      <div class="pane-header">
+        <span>即時預覽</span>
+        <span id="status" class="status">就緒</span>
+      </div>
+      <div id="preview-wrapper">
+        <div id="preview"></div>
+      </div>
+    </div>
+  </main>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.esm.min.mjs';
+
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: 'default',
+    securityLevel: 'loose',
+    flowchart: { htmlLabels: true, curve: 'basis' }
+  });
+
+  const editor = document.getElementById('editor');
+  const preview = document.getElementById('preview');
+  const status = document.getElementById('status');
+  const charCount = document.getElementById('charCount');
+
+  const examples = {
+    flowchart: `flowchart TD
+  A[開始] --> B{是否登入?}
+  B -->|是| C[顯示主頁]
+  B -->|否| D[導向登入頁]
+  D --> E[輸入帳密]
+  E --> F{驗證}
+  F -->|成功| C
+  F -->|失敗| D
+  C --> G[結束]`,
+    sequence: `sequenceDiagram
+  participant 使用者
+  participant 前端
+  participant 後端
+  participant 資料庫
+  使用者->>前端: 點擊登入
+  前端->>後端: POST /login
+  後端->>資料庫: 查詢使用者
+  資料庫-->>後端: 回傳資料
+  後端-->>前端: JWT Token
+  前端-->>使用者: 顯示首頁`,
+    class: `classDiagram
+  class Animal {
+    +String name
+    +int age
+    +eat()
+    +sleep()
+  }
+  class Dog {
+    +String breed
+    +bark()
+  }
+  class Cat {
+    +String color
+    +meow()
+  }
+  Animal <|-- Dog
+  Animal <|-- Cat`,
+    state: `stateDiagram-v2
+  [*] --> 待處理
+  待處理 --> 處理中: 開始
+  處理中 --> 已完成: 完成
+  處理中 --> 錯誤: 失敗
+  錯誤 --> 待處理: 重試
+  已完成 --> [*]`,
+    gantt: `gantt
+  title 專案開發時程
+  dateFormat YYYY-MM-DD
+  section 設計
+  需求分析     :a1, 2026-05-01, 7d
+  UI 設計      :a2, after a1, 5d
+  section 開發
+  前端開發     :b1, after a2, 14d
+  後端開發     :b2, after a2, 14d
+  section 測試
+  整合測試     :c1, after b1, 5d
+  上線         :milestone, after c1, 0d`,
+    pie: `pie title 使用者裝置分布
+  "桌面" : 45
+  "手機" : 40
+  "平板" : 15`,
+    er: `erDiagram
+  CUSTOMER ||--o{ ORDER : places
+  ORDER ||--|{ LINE-ITEM : contains
+  CUSTOMER {
+    string name
+    string email
+  }
+  ORDER {
+    int orderNumber
+    date orderDate
+  }
+  LINE-ITEM {
+    int quantity
+    float price
+  }`,
+    git: `gitGraph
+  commit
+  commit
+  branch develop
+  checkout develop
+  commit
+  commit
+  checkout main
+  merge develop
+  commit`
+  };
+
+  let renderTimer = null;
+  let renderCount = 0;
+
+  async function render() {
+    const code = editor.value.trim();
+    charCount.textContent = `${editor.value.length} 字元`;
+    if (!code) {
+      preview.innerHTML = '<p style="color:#888">尚無內容</p>';
+      status.textContent = '就緒';
+      status.className = 'status';
+      return;
+    }
+    const id = 'mmd-' + (++renderCount);
+    try {
+      const { svg } = await mermaid.render(id, code);
+      preview.innerHTML = svg;
+      status.textContent = '✓ 渲染成功';
+      status.className = 'status ok';
+    } catch (e) {
+      preview.innerHTML = `<div class="error">${(e.message || e).toString()}</div>`;
+      status.textContent = '✗ 語法錯誤';
+      status.className = 'status err';
+    }
+  }
+
+  function scheduleRender() {
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(render, 300);
+  }
+
+  editor.addEventListener('input', scheduleRender);
+
+  // Tab 鍵縮排
+  editor.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const start = editor.selectionStart;
+      const end = editor.selectionEnd;
+      editor.value = editor.value.substring(0, start) + '  ' + editor.value.substring(end);
+      editor.selectionStart = editor.selectionEnd = start + 2;
+      scheduleRender();
+    }
+  });
+
+  // 範例選單
+  document.getElementById('exampleSelect').addEventListener('change', (e) => {
+    if (e.target.value && examples[e.target.value]) {
+      editor.value = examples[e.target.value];
+      localStorage.setItem('mermaid-code', editor.value);
+      render();
+    }
+  });
+
+  // 自動儲存與載入
+  editor.addEventListener('input', () => {
+    localStorage.setItem('mermaid-code', editor.value);
+  });
+
+  // 複製
+  document.getElementById('btnCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(editor.value);
+      status.textContent = '✓ 已複製到剪貼簿';
+      status.className = 'status ok';
+    } catch {
+      status.textContent = '✗ 複製失敗';
+      status.className = 'status err';
+    }
+  });
+
+  // 清空
+  document.getElementById('btnClear').addEventListener('click', () => {
+    if (confirm('確定要清空編輯器嗎？')) {
+      editor.value = '';
+      localStorage.removeItem('mermaid-code');
+      render();
+    }
+  });
+
+  // 下載 SVG
+  document.getElementById('btnSvg').addEventListener('click', () => {
+    const svg = preview.querySelector('svg');
+    if (!svg) { alert('沒有可下載的圖表'); return; }
+    const data = new XMLSerializer().serializeToString(svg);
+    const blob = new Blob([data], { type: 'image/svg+xml' });
+    triggerDownload(URL.createObjectURL(blob), 'diagram.svg');
+  });
+
+  // 下載 PNG
+  document.getElementById('btnPng').addEventListener('click', () => {
+    const svg = preview.querySelector('svg');
+    if (!svg) { alert('沒有可下載的圖表'); return; }
+    const data = new XMLSerializer().serializeToString(svg);
+    const img = new Image();
+    const svgBlob = new Blob([data], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    img.onload = () => {
+      const scale = 2;
+      const w = (svg.viewBox.baseVal.width || svg.clientWidth) * scale;
+      const h = (svg.viewBox.baseVal.height || svg.clientHeight) * scale;
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      canvas.toBlob(b => triggerDownload(URL.createObjectURL(b), 'diagram.png'));
+    };
+    img.src = url;
+  });
+
+  function triggerDownload(href, name) {
+    const a = document.createElement('a');
+    a.href = href; a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
+
+  // 拖曳分隔線
+  (() => {
+    const divider = document.getElementById('divider');
+    const left = document.getElementById('leftPane');
+    const right = document.getElementById('rightPane');
+    let dragging = false;
+    divider.addEventListener('mousedown', () => { dragging = true; document.body.style.cursor = 'col-resize'; });
+    document.addEventListener('mouseup', () => { dragging = false; document.body.style.cursor = ''; });
+    document.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const main = divider.parentElement;
+      const rect = main.getBoundingClientRect();
+      const ratio = (e.clientX - rect.left) / rect.width;
+      if (ratio > 0.15 && ratio < 0.85) {
+        left.style.flex = ratio;
+        right.style.flex = 1 - ratio;
+      }
+    });
+  })();
+
+  // 初始載入
+  const saved = localStorage.getItem('mermaid-code');
+  editor.value = saved || examples.flowchart;
+  render();
+</script>
+</body>
+</html>
